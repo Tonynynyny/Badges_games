@@ -1,29 +1,34 @@
 <?php
+/* =========================================================
+ *  Connexion animateur avec un compte administrateur du site ACE
+ *  (même email et même mot de passe que sur le site d'inscription).
+ * ========================================================= */
 
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/fonctions.php';
+require_once __DIR__ . '/includes/ace.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
-$identifiant = trim($_POST['identifiant'] ?? '');
-$motDePasse = $_POST['mdp'] ?? '';
+$email      = trim((string) ($_POST['email'] ?? ''));
+$motDePasse = (string) ($_POST['mdp'] ?? '');
 
-// Vérification des champs
-if ($identifiant === '' || $motDePasse === '') {
+if ($email === '' || $motDePasse === '') {
     header('Location: index.php?type=admin&erreur=identifiants');
     exit;
 }
 
-// Recherche de l'administrateur dans la BDD
-$admin = recupererAdminParIdentifiant($pdo, $identifiant);
+try {
+    $admin = aceVerifierAdmin(connexionAce(), $email, $motDePasse);
+} catch (Throwable $e) {
+    error_log('[Badges Game] Base ACE injoignable : ' . $e->getMessage());
+    header('Location: index.php?type=admin&erreur=ace');
+    exit;
+}
 
-// Vérification du mot de passe
-if (
-    $admin === null ||
-    !password_verify($motDePasse, $admin['mot_de_passe'])
-) {
+if ($admin === null) {
     header('Location: index.php?type=admin&erreur=identifiants');
     exit;
 }
@@ -33,10 +38,10 @@ session_regenerate_id(true);
 
 $_SESSION = [
     'role'              => 'admin',
-    'id_admin'          => (int) $admin['id'],
-    'identifiant_admin' => $admin['identifiant'],
+    'id_admin'          => (string) $admin['id'],
+    'identifiant_admin' => trim(($admin['firstName'] ?? '') . ' (' . $admin['email'] . ')'),
 ];
 
-// Redirection vers l'administration
 header('Location: admin.php');
 exit;
+?>
