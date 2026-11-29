@@ -59,4 +59,3 @@ $_SESSION = [
 
 header('Location: jeu.php');
 exit;
-?>
