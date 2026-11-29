@@ -1,34 +1,54 @@
+<?php
+/* =========================================================
+ *  Connexion d'une équipe avec son code d'invitation ACE
+ *  (le code à 6 caractères reçu lors de l'inscription sur le site ACE).
+ *  Première connexion : la partie est créée et le chrono démarre.
+ * ========================================================= */
 
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/fonctions.php';
+require_once __DIR__ . '/includes/ace.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
-// Vérification de l'identifiant reçu
-$idEquipe = filter_input(INPUT_POST, 'id_equipe', FILTER_VALIDATE_INT);
+$code = normaliserCodeInvitation((string) ($_POST['code_equipe'] ?? ''));
 
-if (!$idEquipe || $idEquipe <= 0) {
-    header('Location: index.php?type=joueur&erreur=equipe');
+if (!preg_match('/^[A-Z0-9]{6}$/', $code)) {
+    header('Location: index.php?type=joueur&erreur=code');
     exit;
 }
 
-// Recherche de l'équipe dans la BDD
-$partie = recupererPartie($pdo, $idEquipe);
-
-// Vérification de l'existence et du statut de la partie
-if ($partie === null || !in_array($partie['statut'], ['en_attente', 'en_cours'], true)) {
-    header('Location: index.php?type=joueur&erreur=equipe');
+// Recherche de l'équipe sur le site ACE
+try {
+    $equipe = aceTrouverEquipeParCode(connexionAce(), $code);
+} catch (Throwable $e) {
+    error_log('[Badges Game] Base ACE injoignable : ' . $e->getMessage());
+    header('Location: index.php?type=joueur&erreur=ace');
     exit;
 }
 
-// Première connexion de l'équipe : le chrono démarre maintenant
-if ($partie['statut'] === 'en_attente') {
+if ($equipe === null) {
+    header('Location: index.php?type=joueur&erreur=code');
+    exit;
+}
+
+// Partie de l'équipe dans le Badges Game (créée à la première connexion)
+$partie = recupererPartieParEquipeAce($pdo, (string) $equipe['id']);
+
+if ($partie === null) {
+    $secret = genererCombinaisonSecrete(recupererCodesBadges($pdo), TAILLE_COMBINAISON);
+    $partie = creerPartiePourEquipeAce($pdo, (string) $equipe['id'], (string) $equipe['name'], $secret);
+} elseif ($partie['statut'] === 'en_attente') {
+    // Ancienne partie préparée à l'avance : le chrono démarre maintenant
     demarrerPartie($pdo, (int) $partie['id']);
+} elseif ($partie['statut'] !== 'en_cours') {
+    header('Location: index.php?type=joueur&erreur=terminee');
+    exit;
 }
 
-// Connexion du joueur (on repart d'une session propre)
+// Connexion de l'équipe (on repart d'une session propre)
 session_regenerate_id(true);
 
 $_SESSION = [
@@ -37,6 +57,6 @@ $_SESSION = [
     'nom_equipe' => $partie['nom_equipe'],
 ];
 
-// Redirection vers le jeu
 header('Location: jeu.php');
 exit;
+?>
