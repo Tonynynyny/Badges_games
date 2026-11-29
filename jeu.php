@@ -4,7 +4,7 @@
  *  - le secret reste côté serveur (base), il n'est JAMAIS affiché ici
  *  - jeu.js envoie la proposition (ex. "3,1,4,2") dans le champ caché
  * ========================================================= */
-<?php
+
 session_start();
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/includes/db.php';
