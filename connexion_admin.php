@@ -44,4 +44,3 @@ $_SESSION = [
 
 header('Location: admin.php');
 exit;
-?>
