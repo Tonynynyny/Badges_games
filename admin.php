@@ -1,12 +1,14 @@
 <?php
 /* =========================================================
- *  Espace animateur : statistiques, parties récentes
+ *  Espace animateur : équipes inscrites sur le site ACE et leur partie
  *  (avec le code secret, pour aider un joueur bloqué)
  *  et remise à zéro entre deux sessions.
+ *  Les équipes ne se créent plus ici : elles viennent du site ACE.
  * ========================================================= */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/fonctions.php';
+require_once __DIR__ . '/includes/ace.php';
 
 verifierAdmin();
 
@@ -16,21 +18,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!verifierJetonCsrf($_POST['csrf'] ?? null)) {
         $_SESSION['flash'] = ['erreur', 'Session expirée, veuillez réessayer.'];
-    } elseif ($action === 'creer_equipe') {
-        $nomEquipe = trim($_POST['nom_equipe'] ?? '');
-        $longueur  = mb_strlen($nomEquipe);
-
-        if ($longueur < 2 || $longueur > 100) {
-            $_SESSION['flash'] = ['erreur', "Le nom d'équipe doit contenir entre 2 et 100 caractères."];
-        } else {
-            try {
-                $secret   = genererCombinaisonSecrete(recupererCodesBadges($pdo), TAILLE_COMBINAISON);
-                $idPartie = creerNouvellePartie($pdo, $nomEquipe, $secret);
-                $_SESSION['flash'] = ['succes', "Équipe « $nomEquipe » créée : numéro de connexion #$idPartie"];
-            } catch (InvalidArgumentException $e) {
-                $_SESSION['flash'] = ['erreur', 'Pas assez de badges en base : relancez sql/base.sql.'];
-            }
-        }
     } elseif ($action === 'reinitialiser') {
         $_SESSION['flash'] = reinitialiserToutesLesParties($pdo)
             ? ['succes', 'Toutes les parties ont été supprimées.']
@@ -38,8 +25,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'terminer') {
         $idPartie = (int) ($_POST['id_partie'] ?? 0);
         $_SESSION['flash'] = declarerAbandonPartie($pdo, $idPartie)
-            ? ['succes', "La partie #$idPartie a été terminée."]
-            : ['erreur', "La partie #$idPartie n'était pas en cours."];
+            ? ['succes', 'La partie a été terminée.']
+            : ['erreur', "Cette partie n'était pas en cours."];
     }
 
     header('Location: admin.php');
@@ -50,10 +37,44 @@ $parties = recupererToutesLesParties($pdo);
 $flash   = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 
+// ---------- Équipes du site ACE ----------
+$equipesAce = [];
+$erreurAce  = false;
+try {
+    $equipesAce = aceRecupererEquipes(connexionAce());
+} catch (Throwable $e) {
+    error_log('[Badges Game] Base ACE injoignable : ' . $e->getMessage());
+    $erreurAce = true;
+}
+
+// Une ligne par équipe ACE, avec sa partie si elle a déjà joué
+$partiesParEquipe = [];
+foreach ($parties as $partie) {
+    if ($partie['id_equipe_ace'] !== null) {
+        $partiesParEquipe[$partie['id_equipe_ace']] = $partie;
+    }
+}
+
+$lignes = [];
+foreach ($equipesAce as $equipe) {
+    $lignes[] = [
+        'nom'    => $equipe['name'],
+        'code'   => $equipe['inviteCode'],
+        'partie' => $partiesParEquipe[$equipe['id']] ?? null,
+    ];
+    unset($partiesParEquipe[$equipe['id']]);
+}
+// Parties sans équipe ACE correspondante (anciennes équipes locales, équipe supprimée sur ACE...)
+foreach ($parties as $partie) {
+    if ($partie['id_equipe_ace'] === null || isset($partiesParEquipe[$partie['id_equipe_ace']])) {
+        $lignes[] = ['nom' => $partie['nom_equipe'], 'code' => null, 'partie' => $partie];
+    }
+}
+
 // ---------- Statistiques ----------
-$nbParties = count($parties);
-$nbAttente = count(array_filter($parties, fn($p) => $p['statut'] === 'en_attente'));
-$nbEnCours = count(array_filter($parties, fn($p) => $p['statut'] === 'en_cours'));
+$nbEquipes = count($lignes);
+$nbJouees  = count($parties);
+$nbEnCours = count(array_filter($parties, fn($p) => in_array($p['statut'], ['en_attente', 'en_cours'], true)));
 $gagnees   = array_filter($parties, fn($p) => $p['statut'] === 'gagne');
 $nbGagnees = count($gagnees);
 $meilleurTemps = $gagnees ? min(array_map(fn($p) => (int) $p['temps_secondes'], $gagnees)) : null;
@@ -63,6 +84,7 @@ $libellesStatut = [
     'en_cours'   => 'En cours',
     'gagne'    => 'Gagnée',
     'abandon'  => 'Terminée (perdue)',
+    'pas_jouee'  => 'Pas encore jouée',
 ];
 
 $titre = 'Espace animateur';
@@ -80,9 +102,16 @@ require __DIR__ . '/includes/haut.php';
     </div>
 <?php endif; ?>
 
+<?php if ($erreurAce): ?>
+    <div class="message message-erreur" role="alert">
+        La base du site ACE est injoignable : la liste des équipes inscrites ne peut pas s'afficher
+        (seules les parties déjà commencées sont visibles). Vérifiez la section « Base du site ACE » de config.php.
+    </div>
+<?php endif; ?>
+
 <div class="statistiques">
-    <div class="carte"><span class="chiffre"><?= $nbParties ?></span> équipe<?= $nbParties > 1 ? 's' : '' ?></div>
-    <div class="carte"><span class="chiffre"><?= $nbAttente ?></span> en attente</div>
+    <div class="carte"><span class="chiffre"><?= $nbEquipes ?></span> équipe<?= $nbEquipes > 1 ? 's' : '' ?></div>
+    <div class="carte"><span class="chiffre"><?= $nbJouees ?></span> ont commencé</div>
     <div class="carte"><span class="chiffre"><?= $nbEnCours ?></span> en cours</div>
     <div class="carte"><span class="chiffre"><?= $nbGagnees ?></span> gagnée<?= $nbGagnees > 1 ? 's' : '' ?></div>
     <div class="carte">
@@ -91,34 +120,22 @@ require __DIR__ . '/includes/haut.php';
     </div>
 </div>
 
-<div class="carte">
-    <h2>Créer une équipe</h2>
-    <form method="POST" action="admin.php">
-        <input type="hidden" name="csrf" value="<?= jetonCsrf() ?>">
-        <input type="hidden" name="action" value="creer_equipe">
-        <label for="nom_equipe">Nom de l'équipe</label>
-        <input type="text" id="nom_equipe" name="nom_equipe" maxlength="100" required>
-        <div>
-            <button type="submit" class="bouton">Créer l'équipe</button>
-        </div>
-    </form>
-    <p class="texte-doux">
-        Donnez ensuite le <strong>numéro</strong> de l'équipe aux joueurs : ils se connectent avec
-        sur la page d'accueil. Le chrono démarre à leur connexion.
-    </p>
-</div>
+<p class="texte-doux">
+    Les équipes viennent du site ACE. Elles se connectent avec leur <strong>code d'invitation</strong>
+    (colonne « Code équipe ») ; le chrono démarre à leur première connexion.
+</p>
 
 <h2 class="titre-section">Équipes</h2>
 
-<?php if (empty($parties)): ?>
+<?php if (empty($lignes)): ?>
     <div class="carte vide"><p>Aucune équipe pour le moment.</p></div>
 <?php else: ?>
     <div class="tableau-conteneur">
         <table class="tableau">
             <thead>
                 <tr>
-                    <th>N°</th>
                     <th>Équipe</th>
+                    <th>Code équipe</th>
                     <th>Statut</th>
                     <th>Code secret</th>
                     <th class="nombre">Essais</th>
@@ -129,23 +146,35 @@ require __DIR__ . '/includes/haut.php';
             </thead>
 
             <tbody>
-                <?php foreach ($parties as $partie): ?>
+                <?php foreach ($lignes as $ligne): ?>
+                    <?php
+                        $partie = $ligne['partie'];
+                        $statut = $partie['statut'] ?? 'pas_jouee';
+                    ?>
                     <tr>
-                        <td class="rang">#<?= (int) $partie['id'] ?></td>
-                        <td><?= htmlspecialchars($partie['nom_equipe']) ?></td>
-                        <td><?= htmlspecialchars($libellesStatut[$partie['statut']] ?? $partie['statut']) ?></td>
+                        <td><?= htmlspecialchars($ligne['nom']) ?></td>
+                        <td class="code-equipe"><?= $ligne['code'] !== null ? htmlspecialchars($ligne['code']) : '—' ?></td>
+                        <td><?= htmlspecialchars($libellesStatut[$statut] ?? $statut) ?></td>
                         <td class="code-secret">
-                            <?php foreach (decoderCombinaisonTexte($partie['combinaison_secrete']) as $code): ?>
-                                <span class="badge badge-petit badge-<?= htmlspecialchars($code) ?>"><?= htmlspecialchars($code) ?></span>
-                            <?php endforeach; ?>
+                            <?php if ($partie !== null): ?>
+                                <?php foreach (decoderCombinaisonTexte($partie['combinaison_secrete']) as $code): ?>
+                                    <span class="badge badge-petit badge-<?= htmlspecialchars($code) ?>"><?= htmlspecialchars($code) ?></span>
+                                <?php endforeach; ?>
+                            <?php else: ?>
+                                —
+                            <?php endif; ?>
                         </td>
-                        <td class="nombre"><?= (int) $partie['nb_essais'] ?></td>
+                        <td class="nombre"><?= $partie !== null ? (int) $partie['nb_essais'] : '—' ?></td>
                         <td class="nombre">
-                            <?= $partie['temps_secondes'] !== null ? formaterTemps((int) $partie['temps_secondes']) : '—' ?>
+                            <?= ($partie['temps_secondes'] ?? null) !== null ? formaterTemps((int) $partie['temps_secondes']) : '—' ?>
                         </td>
-                        <td><?= $partie['statut'] === 'en_attente' ? '—' : htmlspecialchars(date('d/m H:i', strtotime($partie['date_debut']))) ?></td>
                         <td>
-                            <?php if (in_array($partie['statut'], ['en_attente', 'en_cours'], true)): ?>
+                            <?= $partie !== null && $partie['statut'] !== 'en_attente'
+                                ? htmlspecialchars(date('d/m H:i', strtotime($partie['date_debut'])))
+                                : '—' ?>
+                        </td>
+                        <td>
+                            <?php if ($partie !== null && in_array($partie['statut'], ['en_attente', 'en_cours'], true)): ?>
                                 <form method="POST" action="admin.php"
                                       onsubmit="return confirm('Terminer la partie de cette équipe ?');">
                                     <input type="hidden" name="csrf" value="<?= jetonCsrf() ?>">
@@ -164,7 +193,7 @@ require __DIR__ . '/includes/haut.php';
 
 <div class="carte zone-danger">
     <h2>Remise à zéro</h2>
-    <p>Supprime toutes les parties et tous les essais (à faire entre deux sessions). Irréversible.</p>
+    <p>Supprime toutes les parties et tous les essais du Badges Game (à faire entre deux sessions). Les équipes du site ACE ne sont pas touchées et pourront rejouer. Irréversible.</p>
     <form method="POST" action="admin.php"
           onsubmit="return confirm('Supprimer définitivement toutes les parties ?');">
         <input type="hidden" name="csrf" value="<?= jetonCsrf() ?>">
