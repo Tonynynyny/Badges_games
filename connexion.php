@@ -5,4 +5,3 @@
 $type = $_GET['type'] ?? '';
 header('Location: index.php' . (in_array($type, ['joueur', 'admin'], true) ? '?type=' . $type : ''));
 exit;
-?>
