@@ -1,6 +1,3 @@
-<?php
-// Type de connexion choisi : joueur ou administrateur.
-$type = $_GET['type'] ?? null;
 
 // Message d'erreur éventuellement transmis après une tentative de connexion.
 $erreur = $_GET['erreur'] ?? '';
